@@ -54,6 +54,12 @@ Export, restore, retention, and deletion are explicit user actions. The UI
 never fabricates device confirmation tokens; destructive operations guide
 the user through on-device presence confirmation.
 
+Restore requires the device to validate the selected backup and return its
+matching digest before the preview can be committed. A failed commit leaves
+the preview available for retry. The device LAN adapter is not yet
+implemented, so this workflow has only been exercised with simulated
+responses, not against a device.
+
 ## Accessibility
 
 Implemented: semantic landmarks, skip link, labelled form controls,

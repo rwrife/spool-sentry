@@ -128,6 +128,30 @@ test("mismatched validation digest prevents commit", async () => {
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
+test("unsupported protocol prevents a restore from being staged", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      protocol_version: "1.0",
+      request_id: "1",
+      ok: true,
+      data: { digest: backup.checksum, preview: {} },
+    }),
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const { render } = await import("../src/main.ts");
+  render();
+  selectBackup();
+  button("Validate and preview").click();
+  await vi.waitFor(() =>
+    expect(document.querySelector("#status-region")?.textContent).toContain(
+      "Device speaks protocol 1.0",
+    ),
+  );
+  expect(button("Confirm restore (device commit)").disabled).toBe(true);
+});
+
 test("failed commit preserves the validated preview for retry", async () => {
   const fetchMock = vi
     .fn()

@@ -98,8 +98,11 @@ function render(): void {
     );
     return;
   }
+  const connection = main.querySelector('section[aria-labelledby="conn-h"] dl');
+  const updatedConnection = renderConnection().querySelector("dl");
+  if (connection && updatedConnection)
+    connection.replaceWith(updatedConnection);
   for (const [heading, section] of [
-    ["conn-h", renderConnection()],
     ["obs-h", renderObservation()],
     ["hist-h", renderHistory()],
   ] as const) {

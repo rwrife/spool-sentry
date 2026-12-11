@@ -6,7 +6,7 @@
 // The SSE source is injectable so tests (and USB-only environments) can
 // run without EventSource support.
 
-import { buildRequest, type Observation } from "./protocol.ts";
+import { buildRequest, checkVersion, type Observation } from "./protocol.ts";
 
 export interface StatusPayload {
   protocol_version: string;
@@ -84,6 +84,7 @@ export class DeviceClient {
       );
     }
     const envelope = (await response.json()) as Envelope<T>;
+    checkVersion(envelope);
     if (!envelope.ok) {
       throw new DeviceRequestError(
         envelope.error?.code ?? "internal_error",
