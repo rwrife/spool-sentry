@@ -31,6 +31,8 @@ export interface AppState {
   /** Most recent observation, fresh or stale, with derived staleness. */
   current: Observation | null;
   currentIsStale: boolean;
+  currentReceivedAtMs: number | null;
+  currentReceivedAtMonotonicMs: number | null;
   lastError: DeviceError | string | null;
   /** Neutral confirmation message shown in the same live region. */
   notice: string | null;
@@ -44,6 +46,8 @@ export function initialState(): AppState {
     link: { kind: "offline" },
     current: null,
     currentIsStale: false,
+    currentReceivedAtMs: null,
+    currentReceivedAtMonotonicMs: null,
     lastError: null,
     notice: null,
     history: [],
@@ -60,6 +64,7 @@ export function applyObservation(
   state: AppState,
   observation: Observation,
   receivedAtMs: number,
+  receivedAtMonotonicMs: number = performance.now(),
 ): AppState {
   let parsed: Observation;
   try {
@@ -77,23 +82,69 @@ export function applyObservation(
           device_version: observation.protocol_version,
         },
         lastError: "Device protocol version is not supported",
+        currentIsStale: state.current !== null,
       };
     }
     throw error;
   }
-  const stale =
-    !isFresh(parsed.quality.environment.sample_age_ms, ENV_STALE_MS) ||
-    !isFresh(parsed.quality.mass.sample_age_ms, MASS_STALE_MS);
+  const stale = observationIsStale(parsed, 0);
   const history = appendBounded(state.history, parsed, receivedAtMs);
   return {
     ...state,
     link: { kind: "connected", device_id: parsed.device_id },
     current: parsed,
     currentIsStale: stale,
+    currentReceivedAtMs: receivedAtMs,
+    currentReceivedAtMonotonicMs: receivedAtMonotonicMs,
     lastError: null,
     // a new reading does not erase a just-confirmed action notice
     history,
   };
+}
+
+function observationIsStale(
+  observation: Observation,
+  elapsedMs: number,
+): boolean {
+  const environment = observation.quality.environment;
+  const mass = observation.quality.mass;
+  return (
+    environment.state !== "fresh" ||
+    (mass.state !== "fresh" && mass.state !== "settling") ||
+    !isFresh(
+      environment.sample_age_ms === null
+        ? null
+        : environment.sample_age_ms + elapsedMs,
+      ENV_STALE_MS,
+    ) ||
+    !isFresh(
+      mass.sample_age_ms === null ? null : mass.sample_age_ms + elapsedMs,
+      MASS_STALE_MS,
+    )
+  );
+}
+
+/** Age the last reading even when an open stream stops delivering updates. */
+export function updateFreshness(
+  state: AppState,
+  nowMs: number,
+  monotonicNowMs: number,
+): AppState {
+  if (
+    state.current === null ||
+    state.currentIsStale ||
+    state.currentReceivedAtMs === null ||
+    state.currentReceivedAtMonotonicMs === null
+  )
+    return state;
+  const elapsedMs = Math.max(
+    0,
+    nowMs - state.currentReceivedAtMs,
+    monotonicNowMs - state.currentReceivedAtMonotonicMs,
+  );
+  return observationIsStale(state.current, elapsedMs)
+    ? { ...state, currentIsStale: true }
+    : state;
 }
 
 function appendBounded(

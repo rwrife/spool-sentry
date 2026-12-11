@@ -36,6 +36,7 @@ import {
   applyObservation,
   initialState,
   markOffline,
+  updateFreshness,
   type AppState,
 } from "./state.ts";
 
@@ -588,6 +589,13 @@ async function refresh(): Promise<void> {
 }
 
 if (!import.meta.env || import.meta.env.MODE !== "test") {
+  setInterval(() => {
+    const updated = updateFreshness(state, Date.now(), performance.now());
+    if (updated !== state) {
+      state = updated;
+      render();
+    }
+  }, 1_000);
   void (async () => {
     await refresh();
     const close = client.openStream(

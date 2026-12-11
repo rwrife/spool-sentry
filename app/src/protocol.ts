@@ -167,5 +167,7 @@ export const ENV_STALE_MS = 120_000;
 export const MASS_STALE_MS = 10_000;
 
 export function isFresh(ageMs: number | null, limitMs: number): boolean {
-  return ageMs !== null && ageMs <= limitMs;
+  return (
+    ageMs !== null && Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= limitMs
+  );
 }
