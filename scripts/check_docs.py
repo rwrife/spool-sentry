@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -45,12 +46,14 @@ def check_traceability() -> int:
 
 
 def check_local_links() -> tuple[int, int]:
-    excluded_parts = {"node_modules", "dist", "target", ".git"}
-    markdown_files = sorted(
-        document
-        for document in ROOT.rglob("*.md")
-        if not excluded_parts.intersection(document.relative_to(ROOT).parts[:-1])
-    )
+    excluded_parts = {"node_modules", "dist", "target", ".git", ".worktrees"}
+    markdown_files = []
+    for directory, subdirectories, files in os.walk(ROOT):
+        subdirectories[:] = [name for name in subdirectories if name not in excluded_parts]
+        markdown_files.extend(
+            Path(directory) / name for name in files if name.endswith(".md")
+        )
+    markdown_files.sort()
     checked = 0
     failures: list[str] = []
     for document in markdown_files:
