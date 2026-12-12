@@ -187,8 +187,8 @@ impl DeviceCore {
                 .filter(|v| v.is_finite()),
             _ => None,
         };
-        let net = net_estimate(gross_g, &self.spool);
-        if net.negative_beyond_tolerance {
+        let net = net_estimate(if stable { gross_g } else { None }, &self.spool);
+        if net.negative {
             push_unique(&mut faults, Fault::NetNegative);
         }
 
@@ -341,6 +341,34 @@ mod tests {
         assert_eq!(obs.mass.net, Some(262.0));
         assert!(obs.faults.contains(&Fault::UncertaintyNotCharacterized));
         assert_eq!(obs.sequence, 12);
+    }
+
+    #[test]
+    fn settling_mass_does_not_produce_a_net_estimate() {
+        let mut core = calibrated_core(0);
+        core.spool.empty_mass_g = Some(238.0);
+        let mut h = hub(ok_env(0), stable_mass(6_000, 0), ID);
+        let obs = core.observe(&mut h, &FixedClock(None), 0);
+        assert_eq!(obs.mass.state, ChannelState::Settling);
+        assert!(!obs.mass.stable);
+        assert_eq!(obs.mass.gross_g, Some(500.0));
+        assert_eq!(obs.mass.net, None);
+    }
+
+    #[test]
+    fn negative_net_emits_fault_instead_of_zero() {
+        let mut core = calibrated_core(0);
+        core.spool.empty_mass_g = Some(501.0);
+        let mut h = hub(ok_env(0), settling_mass(6_000), ID);
+        let clock = FixedClock(None);
+        let mut final_obs = None;
+        for i in 0..12u64 {
+            final_obs = Some(core.observe(&mut h, &clock, i * 250 + 249));
+        }
+        let obs = final_obs.unwrap();
+        assert!(obs.mass.stable);
+        assert_eq!(obs.mass.net, None);
+        assert!(obs.faults.contains(&Fault::NetNegative));
     }
 
     #[test]

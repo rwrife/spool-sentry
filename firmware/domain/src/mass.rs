@@ -8,17 +8,13 @@
 
 /// Maximum accepted user-entered empty-spool mass (grams).
 pub const MAX_EMPTY_MASS_G: f64 = 5_000.0;
-/// Tolerance below which a slightly negative net is treated as zero
-/// (sensor noise around an empty platform), grams.
-pub const NET_NEGATIVE_TOLERANCE_G: f64 = 15.0;
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NetEstimate {
     pub net_g: Option<f64>,
     /// Uncertainty bound in grams; `None` until characterized on the bench.
     pub uncertainty_g: Option<f64>,
-    /// Net went negative beyond tolerance: an explicit fault.
-    pub negative_beyond_tolerance: bool,
+    /// Net went negative: an explicit configuration fault.
+    pub negative: bool,
     /// No empty mass has been entered yet.
     pub empty_missing: bool,
 }
@@ -51,7 +47,7 @@ pub fn net_estimate(gross_g: Option<f64>, metadata: &SpoolMetadata) -> NetEstima
         return NetEstimate {
             net_g: None,
             uncertainty_g: None,
-            negative_beyond_tolerance: false,
+            negative: false,
             empty_missing: metadata.empty_mass_g.is_none(),
         };
     };
@@ -59,34 +55,32 @@ pub fn net_estimate(gross_g: Option<f64>, metadata: &SpoolMetadata) -> NetEstima
         return NetEstimate {
             net_g: None,
             uncertainty_g: None,
-            negative_beyond_tolerance: false,
+            negative: false,
             empty_missing: true,
         };
     };
     let raw = gross_g - empty_g;
-    if raw < -NET_NEGATIVE_TOLERANCE_G {
+    if raw < 0.0 {
         return NetEstimate {
             net_g: None,
             uncertainty_g: None,
-            negative_beyond_tolerance: true,
+            negative: true,
             empty_missing: false,
         };
     }
     NetEstimate {
-        net_g: Some(raw.max(0.0)),
+        net_g: Some(raw),
         // No bench uncertainty model exists yet (issue #6 owns it), so the
         // estimate is honest: uncertainty is unknown, not zero.
         uncertainty_g: None,
-        negative_beyond_tolerance: false,
+        negative: false,
         empty_missing: false,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        EmptyMassError, MAX_EMPTY_MASS_G, NET_NEGATIVE_TOLERANCE_G, SpoolMetadata, net_estimate,
-    };
+    use super::{EmptyMassError, MAX_EMPTY_MASS_G, SpoolMetadata, net_estimate};
 
     fn meta(empty: Option<f64>) -> SpoolMetadata {
         SpoolMetadata {
@@ -110,19 +104,19 @@ mod tests {
         let est = net_estimate(Some(812.0), &meta(Some(238.0)));
         assert_eq!(est.net_g, Some(574.0));
         assert_eq!(est.uncertainty_g, None);
-        assert!(!est.negative_beyond_tolerance);
+        assert!(!est.negative);
     }
 
     #[test]
-    fn small_negative_clamps_but_big_negative_faults() {
-        let est = net_estimate(Some(190.0), &meta(Some(200.0))); // -10 g
+    fn negative_net_faults_even_just_below_zero() {
+        for gross in [199.9, 190.0, 100.0] {
+            let est = net_estimate(Some(gross), &meta(Some(200.0)));
+            assert_eq!(est.net_g, None);
+            assert!(est.negative);
+        }
+        let est = net_estimate(Some(200.0), &meta(Some(200.0)));
         assert_eq!(est.net_g, Some(0.0));
-        assert!(!est.negative_beyond_tolerance);
-
-        let est = net_estimate(Some(100.0), &meta(Some(200.0))); // -100 g
-        assert_eq!(est.net_g, None);
-        assert!(est.negative_beyond_tolerance);
-        let _ = NET_NEGATIVE_TOLERANCE_G;
+        assert!(!est.negative);
     }
 
     #[test]
