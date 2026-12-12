@@ -110,6 +110,27 @@ test("invalid sample ages are not fresh", () => {
   }
 });
 
+test("repeated snapshots cannot make an old sample fresh again", () => {
+  const first = applyObservation(initialState(), observation(), 1000, 100);
+  const duplicate = applyObservation(first, observation(), 11000, 10100);
+  expect(duplicate.currentIsStale).toBe(true);
+  expect(duplicate.current?.quality.mass.sample_age_ms).toBe(10250);
+  expect(duplicate.history).toHaveLength(1);
+});
+
+test("repeated snapshots cannot hide an invalid age", () => {
+  const first = applyObservation(initialState(), observation(), 1000, 100);
+  const duplicate = observation({
+    quality: {
+      environment: { state: "fresh", sample_age_ms: 10 },
+      mass: { state: "fresh", sample_age_ms: -1, uncertainty_g: null },
+    },
+  });
+  expect(applyObservation(first, duplicate, 1100, 200).currentIsStale).toBe(
+    true,
+  );
+});
+
 test("offline marks the last reading stale instead of clearing it", () => {
   let state = applyObservation(
     initialState(),

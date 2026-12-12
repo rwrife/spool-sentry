@@ -10,6 +10,8 @@ physical device.
   the live onboarding route lands with the firmware LAN adapter in #6)
 - live humidity, temperature, gross mass, net estimate, freshness,
   calibration, and fault states from protocol v0.1 snapshot/SSE payloads
+- local aging of the last reading even if the live stream goes silent;
+  sensor faults and invalid ages cannot be presented as fresh
 - guided tare/reference-mass calibration with confirmation and validation
 - spool metadata entry and empty-spool mass (user-entered, never inferred)
 - local history view with textual chart summaries and data tables, plus

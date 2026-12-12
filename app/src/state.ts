@@ -87,6 +87,44 @@ export function applyObservation(
     }
     throw error;
   }
+  if (
+    state.current !== null &&
+    state.current.device_id === parsed.device_id &&
+    state.current.sequence === parsed.sequence &&
+    state.currentReceivedAtMs !== null &&
+    state.currentReceivedAtMonotonicMs !== null
+  ) {
+    const elapsed = Math.max(
+      0,
+      receivedAtMs - state.currentReceivedAtMs,
+      receivedAtMonotonicMs - state.currentReceivedAtMonotonicMs,
+    );
+    const ageAtLeast = (age: number | null, previous: number | null) => {
+      if (age === null || previous === null) return null;
+      if (!Number.isFinite(age) || age < 0) return age;
+      if (!Number.isFinite(previous) || previous < 0) return previous;
+      return Math.max(age, previous + elapsed);
+    };
+    parsed = {
+      ...parsed,
+      quality: {
+        environment: {
+          ...parsed.quality.environment,
+          sample_age_ms: ageAtLeast(
+            parsed.quality.environment.sample_age_ms,
+            state.current.quality.environment.sample_age_ms,
+          ),
+        },
+        mass: {
+          ...parsed.quality.mass,
+          sample_age_ms: ageAtLeast(
+            parsed.quality.mass.sample_age_ms,
+            state.current.quality.mass.sample_age_ms,
+          ),
+        },
+      },
+    };
+  }
   const stale = observationIsStale(parsed, 0);
   const history = appendBounded(state.history, parsed, receivedAtMs);
   return {

@@ -172,7 +172,7 @@ function renderObservation(): HTMLElement {
     termRow("Temperature", formatCelsius(obs.temperature_c)),
     termRow("Humidity", formatPercent(obs.relative_humidity_pct)),
     termRow(
-      "Environment age",
+      "Environment age at last update",
       formatAge(obs.quality.environment.sample_age_ms),
     ),
     termRow("Gross mass", formatGrams(obs.gross_mass_g)),
