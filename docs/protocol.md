@@ -57,7 +57,9 @@ Unavailable numbers are `null`, never a reassuring zero. Each channel includes s
 | live observations | `GET /api/v1/stream` (SSE) | not required | active local session; bounded rate |
 | bounded aggregates | `GET /api/v1/observations` | `observations` | bounded range/page |
 | add event/metadata | `POST /api/v1/events` | `event` | active presence session |
-| tare/reference calibration | `POST /api/v1/calibration/{step}` | `calibrate` | active presence + explicit confirmation |
+| set empty-spool mass | `POST /api/v1/spool` | `set_empty_mass` | active presence session; 0–5000 g |
+| begin tare/reference calibration | `POST /api/v1/calibration/{step}` | `calibration_begin_tare` / `calibration_begin_reference` | active presence session |
+| capture/cancel calibration step | `POST /api/v1/calibration/capture` / `/cancel` | `calibration_capture` / `calibration_cancel` | stable sample and fresh single-use step token / active presence session |
 | export CSV/JSON | `GET /api/v1/export` | `export` | active local/cable session |
 | backup | `GET /api/v1/backup` | `backup` | active local/cable session; credentials excluded |
 | restore validation | `POST /api/v1/restore/validate` | `restore_validate` | bounded parse; no mutation |
@@ -90,4 +92,5 @@ Unavailable numbers are `null`, never a reassuring zero. Each channel includes s
 - The CSV export header is frozen in `firmware/domain/src/csv.rs` (`CSV_HEADER`); the companion validates every import row against it before any mutation (`app/src/csvio.ts`).
 - Shared observation fixtures: `docs/fixtures/observation-valid-v0.1.json` is canonical; `app/fixtures/observation-*.json` add stale, disconnected, saturated, uncalibrated, and storage-fault cases. All must validate against `docs/schemas/observation-v0.1.schema.json` (`app/test/contract.test.ts`).
 - Deletion scopes match the enumerated values in mutation rule 4 (`history`, `spool_metadata`, `calibration`, `network`, `all_user_data`); the UI never fabricates the device-issued confirmation token.
+- `POST /api/v1/spool` and calibration capture/cancel map directly to the shared RPC operations `set_empty_mass`, `calibration_capture`, and `calibration_cancel`. The LAN adapter is still not implemented; these routes are contract definitions, not device interoperability evidence.
 - `GET /api/v1/status` payload minimum fields are listed in `app/src/client.ts` (`StatusPayload`, additive-tolerant); the firmware finalizes the exact shape with the LAN adapter in issue #6.

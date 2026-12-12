@@ -1,5 +1,6 @@
 # Toolchains and build outputs
 .worktrees/
+.worktrees/
 target/
 /build/
 /dist/
