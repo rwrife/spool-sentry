@@ -201,10 +201,9 @@ impl Calibration {
     /// Map filtered raw counts to grams; refuses unless currently valid.
     pub fn to_grams(&self, counts: i64, now_ms: u64) -> Result<f64, CalibrationError> {
         match self.effective_state(now_ms) {
-            CalibrationState::Valid => {
-                Ok((i128::from(counts) - i128::from(self.zero_counts)) as f64
-                    * self.grams_per_count)
-            }
+            CalibrationState::Valid => Ok((i128::from(counts) - i128::from(self.zero_counts))
+                as f64
+                * self.grams_per_count),
             CalibrationState::Uncalibrated => Err(CalibrationError::NotCalibrated),
             _ => Err(CalibrationError::NotValid),
         }
