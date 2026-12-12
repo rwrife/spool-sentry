@@ -12,6 +12,7 @@ if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
 fi
 
 python3 "$ROOT/scripts/check_docs.py"
+python3 -m unittest discover -s "$ROOT/scripts" -p 'test_check_docs.py'
 
 HOST=$(rustc -vV | sed -n 's/^host: //p')
 [ -n "$HOST" ]
