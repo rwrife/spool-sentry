@@ -8,7 +8,6 @@
 import { DeviceClient } from "./client.ts";
 import {
   BackupError,
-  commitRestore,
   parseBackup,
   validateBackup,
   type StagedRestore,
@@ -77,7 +76,6 @@ function render(): void {
   const main = document.getElementById("main");
   const statusRegion = document.getElementById("status-region");
   if (!main || !statusRegion) return;
-  main.replaceChildren();
   statusRegion.replaceChildren(
     el("p", {
       textContent: [
@@ -88,13 +86,30 @@ function render(): void {
     }),
   );
 
-  main.append(renderConnection());
-  main.append(renderObservation());
-  main.append(renderCalibration());
-  main.append(renderSpool());
-  main.append(renderEvents());
-  main.append(renderHistory());
-  main.append(renderDataOwnership());
+  if (!main.hasChildNodes()) {
+    main.append(
+      renderConnection(),
+      renderObservation(),
+      renderCalibration(),
+      renderSpool(),
+      renderEvents(),
+      renderHistory(),
+      renderDataOwnership(),
+    );
+    return;
+  }
+  const connection = main.querySelector('section[aria-labelledby="conn-h"] dl');
+  const updatedConnection = renderConnection().querySelector("dl");
+  if (connection && updatedConnection)
+    connection.replaceWith(updatedConnection);
+  for (const [heading, section] of [
+    ["obs-h", renderObservation()],
+    ["hist-h", renderHistory()],
+  ] as const) {
+    main
+      .querySelector(`section[aria-labelledby="${heading}"]`)
+      ?.replaceWith(section);
+  }
 }
 
 function errorText(s: AppState): string {
@@ -331,6 +346,7 @@ function renderEvents(): HTMLElement {
     void client
       .addEvent(kindSelect.value, detail)
       .then(() => {
+        if (detailInput.value.trim() === detail) detailInput.value = "";
         state = applyNotice(state, "Event recorded on the device");
       })
       .catch((error: unknown) => {
@@ -473,7 +489,7 @@ function renderRestoreFlow(): HTMLElement {
     el("legend", { textContent: "Restore from backup" }),
     el("p", {
       textContent:
-        "Restore validates the backup file locally first and shows a preview. Nothing changes until you confirm, and the device keeps current data until the commit succeeds.",
+        "Restore validates the backup locally and with the device before showing a preview. Nothing changes until you confirm, and the device keeps current data until the commit succeeds.",
     }),
   ]);
   const fileInput = el("input", {
@@ -494,6 +510,35 @@ function renderRestoreFlow(): HTMLElement {
     type: "button",
     textContent: "Validate and preview",
   });
+  const commitButton = el("button", {
+    type: "button",
+    textContent: "Confirm restore (device commit)",
+    disabled: "",
+  });
+  let generation = 0;
+  let busy = false;
+  function updateRestoreControls(): void {
+    previewBox.replaceChildren();
+    if (stagedRestore) {
+      const { preview, digest } = stagedRestore;
+      previewBox.append(
+        el("p", {
+          textContent:
+            `Preview: calibration ${preview.calibration_state ?? "unknown"}, ` +
+            `empty spool mass ${preview.spool_empty_mass_g ?? "not set"}, ` +
+            `${preview.event_count} events. Digest ${digest}.`,
+        }),
+      );
+    }
+    fileInput.disabled = busy;
+    validateButton.disabled = busy;
+    commitButton.disabled = busy || stagedRestore === null;
+  }
+  fileInput.addEventListener("change", () => {
+    generation += 1;
+    stagedRestore = null;
+    updateRestoreControls();
+  });
   validateButton.addEventListener("click", async () => {
     const file = fileInput.files?.[0];
     if (!file) {
@@ -501,71 +546,58 @@ function renderRestoreFlow(): HTMLElement {
       render();
       return;
     }
+    const currentGeneration = ++generation;
+    stagedRestore = null;
+    busy = true;
+    updateRestoreControls();
     try {
       const text = await file.text();
-      stagedRestore = validateBackup(parseBackup(text));
-      const preview = stagedRestore.preview;
-      previewBox.replaceChildren(
-        el("p", {
-          textContent:
-            `Preview: calibration ${preview.calibration_state ?? "unknown"}, ` +
-            `empty spool mass ${preview.spool_empty_mass_g ?? "not set"}, ` +
-            `${preview.event_count} events. Digest ${stagedRestore.digest}.`,
-        }),
-      );
+      const staged = validateBackup(parseBackup(text));
+      const deviceResult = await client.restoreValidate(staged.doc);
+      if (currentGeneration !== generation) return;
+      if (deviceResult.digest !== staged.digest) {
+        throw new Error("Device validation digest did not match the backup");
+      }
+      stagedRestore = staged;
       state = applyNotice(
         state,
-        "Backup validated — review the preview, then confirm",
+        "Backup validated by the device — review the preview, then confirm",
       );
     } catch (error) {
+      if (currentGeneration !== generation) return;
       stagedRestore = null;
-      previewBox.replaceChildren();
       state = applyError(
         state,
         error instanceof BackupError || error instanceof ImportError
           ? error.message
           : describeClientError(error),
       );
+    } finally {
+      busy = false;
+      updateRestoreControls();
+      render();
     }
-    render();
   });
-  const commitButton = el("button", {
-    type: "button",
-    textContent: "Confirm restore (device commit)",
-    disabled: "",
-  });
-  if (stagedRestore) commitButton.removeAttribute("disabled");
-  commitButton.addEventListener("click", () => {
+  commitButton.addEventListener("click", async () => {
     if (!stagedRestore) return;
     if (!window.confirm("Replace current device data with this backup?"))
       return;
-    const committed = commitRestore(stagedRestore, stagedRestore.digest);
-    if (committed === null) {
-      state = applyError(
-        state,
-        "Restore digest did not match; nothing changed",
-      );
-    } else {
+    const digest = stagedRestore.digest;
+    busy = true;
+    updateRestoreControls();
+    try {
+      await client.restoreCommit(digest);
       stagedRestore = null;
-      state = applyNotice(
-        state,
-        "Restore confirmed locally — commit completes on the device during an active presence session",
-      );
-      void client
-        .restoreCommit(committed.checksum)
-        .then(() => {
-          state = applyNotice(state, "Device confirmed the restore commit");
-        })
-        .catch(() => {
-          state = applyError(
-            state,
-            "Device commit pending: connect over the local network and retry the confirmation",
-          );
-        })
-        .finally(() => render());
+      state = applyNotice(state, "Device confirmed the restore commit");
+    } catch (error) {
+      state = applyError(state, describeClientError(error));
+    } finally {
+      busy = false;
+      updateRestoreControls();
+      render();
     }
-    render();
   });
+  updateRestoreControls();
   fieldset.append(previewBox, validateButton, commitButton);
   return fieldset;
 }
