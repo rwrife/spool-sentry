@@ -35,6 +35,7 @@ import {
   applyObservation,
   initialState,
   markOffline,
+  updateFreshness,
   type AppState,
 } from "./state.ts";
 
@@ -186,7 +187,7 @@ function renderObservation(): HTMLElement {
     termRow("Temperature", formatCelsius(obs.temperature_c)),
     termRow("Humidity", formatPercent(obs.relative_humidity_pct)),
     termRow(
-      "Environment age",
+      "Environment age at last update",
       formatAge(obs.quality.environment.sample_age_ms),
     ),
     termRow("Gross mass", formatGrams(obs.gross_mass_g)),
@@ -620,6 +621,13 @@ async function refresh(): Promise<void> {
 }
 
 if (!import.meta.env || import.meta.env.MODE !== "test") {
+  setInterval(() => {
+    const updated = updateFreshness(state, Date.now(), performance.now());
+    if (updated !== state) {
+      state = updated;
+      render();
+    }
+  }, 1_000);
   void (async () => {
     await refresh();
     const close = client.openStream(

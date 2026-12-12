@@ -6,6 +6,7 @@ import {
   commitImport,
   initialState,
   markOffline,
+  updateFreshness,
 } from "../src/state.ts";
 import { parseExportCsv } from "../src/csvio.ts";
 import type { Observation } from "../src/protocol.ts";
@@ -55,6 +56,79 @@ test("stale ages mark the reading stale but keep it visible", () => {
   const next = applyObservation(initialState(), stale, 1_700_000_000_000);
   expect(next.current).not.toBeNull(); // preserved, labeled — not dropped
   expect(next.currentIsStale).toBe(true);
+});
+
+test("non-fresh sensor states cannot be presented as fresh", () => {
+  for (const quality of [
+    {
+      environment: { state: "disconnected" as const, sample_age_ms: 10 },
+      mass: { state: "fresh" as const, sample_age_ms: 10, uncertainty_g: null },
+    },
+    {
+      environment: { state: "fresh" as const, sample_age_ms: 10 },
+      mass: {
+        state: "saturated" as const,
+        sample_age_ms: 10,
+        uncertainty_g: null,
+      },
+    },
+  ]) {
+    expect(
+      applyObservation(initialState(), observation({ quality }), 1000, 100)
+        .currentIsStale,
+    ).toBe(true);
+  }
+});
+
+test("a silent stream ages the last sample, including across clock changes", () => {
+  const state = applyObservation(initialState(), observation(), 1000, 100);
+  expect(updateFreshness(state, 10750, 9850).currentIsStale).toBe(false);
+  const stale = updateFreshness(state, 0, 9851);
+  expect(stale.currentIsStale).toBe(true);
+  expect(stale.current).toEqual(state.current);
+  expect(updateFreshness(state, 11000, 101).currentIsStale).toBe(true);
+  const updated = applyObservation(
+    stale,
+    observation({ sequence: 2 }),
+    12000,
+    11000,
+  );
+  expect(updated.currentIsStale).toBe(false);
+});
+
+test("invalid sample ages are not fresh", () => {
+  for (const age of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const invalid = observation({
+      quality: {
+        environment: { state: "fresh", sample_age_ms: 0 },
+        mass: { state: "fresh", sample_age_ms: age, uncertainty_g: null },
+      },
+    });
+    expect(
+      applyObservation(initialState(), invalid, 1000, 100).currentIsStale,
+    ).toBe(true);
+  }
+});
+
+test("repeated snapshots cannot make an old sample fresh again", () => {
+  const first = applyObservation(initialState(), observation(), 1000, 100);
+  const duplicate = applyObservation(first, observation(), 11000, 10100);
+  expect(duplicate.currentIsStale).toBe(true);
+  expect(duplicate.current?.quality.mass.sample_age_ms).toBe(10250);
+  expect(duplicate.history).toHaveLength(1);
+});
+
+test("repeated snapshots cannot hide an invalid age", () => {
+  const first = applyObservation(initialState(), observation(), 1000, 100);
+  const duplicate = observation({
+    quality: {
+      environment: { state: "fresh", sample_age_ms: 10 },
+      mass: { state: "fresh", sample_age_ms: -1, uncertainty_g: null },
+    },
+  });
+  expect(applyObservation(first, duplicate, 1100, 200).currentIsStale).toBe(
+    true,
+  );
 });
 
 test("offline marks the last reading stale instead of clearing it", () => {
