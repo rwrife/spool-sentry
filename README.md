@@ -75,13 +75,23 @@ The planned editable KiCad project is:
 - `hardware/spool-sentry.kicad_sch`
 - `hardware/spool-sentry.kicad_pcb`
 
-These files **do not exist yet**; this repository is currently a documentation/backlog scaffold. The backlog requires real editable KiCad sources, ERC/DRC evidence, firmware/app builds, bring-up measurements, and fabrication outputs before any hardware-complete claim.
+These editable files exist, along with a parametric mechanical design in
+`mechanical/`. They are **not fabrication-ready**: the PCB has unresolved
+connections and other open layout work. See the [PCB verification
+report](docs/verification/issue-3-pcb.md) before considering fabrication.
 
 Final BOM data belongs in KiCad schematic symbol properties (`Manufacturer`, `MPN`, supplier fields, and notes) and is exported to tracked `bom/bom.csv`. `bom/preliminary-bom.csv` is planning-only and contains no validated sourcing or prices.
 
 ## Current status and milestones
 
-**Status: requirements/architecture baseline plus toolchain proof.** The v0.1 requirements, editable architecture diagrams, protocol schema/fixture, risk register, and verification matrix are frozen. A pinned Rust host-test and ESP32-C3 target-link proof exists, but there is still no schematic, PCB, functional firmware/app, calibrated instrument, fabricated board, assembly, ERC/DRC result, flash/boot evidence, or bench/field test.
+**Status: unassembled prototype design and host-tested software, not a
+working device.** Editable schematic, PCB and mechanical sources, a
+host-tested firmware domain core, and a web companion exist. The target
+firmware is a link proof: sensor drivers, storage, USB, Wi-Fi, and the web
+server are not integrated. No board has been fabricated, flashed, booted,
+calibrated, or bench/field tested. PCB connectivity and other fabrication
+gaps remain; historical ERC/DRC results are documented separately from
+physical evidence.
 
 1. Freeze measurable requirements and risk boundaries.
 2. Select exact components from manufacturer datasheets and create the KiCad schematic/BOM.
@@ -93,13 +103,20 @@ See [PLAN.md](PLAN.md), the canonical [v0.1 requirements](docs/requirements.md),
 
 ## Development quickstart
 
-The currently implemented checks require Python 3 plus rustup. The proof pins and installs its exact Rust version, components, and ESP32-C3 target:
+The verification script requires Python 3, rustup, and Node.js/npm. The
+firmware projects pin their Rust toolchain, components, and ESP32-C3 target:
 
 ```sh
 ./scripts/verify.sh
 ```
 
-This checks requirement traceability, local Markdown links, the protocol schema/fixture, Rust formatting/clippy/host tests, and an ESP32-C3 release link. See [the toolchain decision](docs/toolchain.md) for exact evidence limits. KiCad 9+, the companion Node/pnpm workspace, selected-part drivers, flashing, and bench procedures arrive in later issues and must not be presented as working yet.
+This checks requirement traceability, local Markdown links, the protocol
+schema/fixture, Rust formatting/clippy/host tests and ESP32-C3 release
+links, followed by companion lint/tests/build and a local smoke test when
+npm is available. See the [toolchain decision](docs/toolchain.md), [firmware
+README](firmware/README.md), and [app README](app/README.md) for commands
+and evidence limits. These checks do not prove device operation or physical
+hardware readiness.
 
 ## License
 
