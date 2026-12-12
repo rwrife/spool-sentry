@@ -12,7 +12,8 @@ physical device.
   calibration, and fault states from protocol v0.1 snapshot/SSE payloads
 - local aging of the last reading even if the live stream goes silent;
   sensor faults and invalid ages cannot be presented as fresh
-- guided tare/reference-mass calibration with confirmation and validation
+- guided tare/reference calibration with device-issued, single-use capture tokens
+- user-entered empty-spool mass sent to the device under its active presence session
 - spool metadata entry and empty-spool mass (user-entered, never inferred)
 - local history view with textual chart summaries and data tables, plus
   desiccant/spool/calibration event annotations

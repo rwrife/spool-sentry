@@ -44,6 +44,8 @@ const client = new DeviceClient();
 let state: AppState = initialState();
 /** Restore staged client-side after local validation (preview stage). */
 let stagedRestore: StagedRestore | null = null;
+let stagedCalibration: { step: "tare" | "reference"; token: number } | null =
+  null;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -221,16 +223,30 @@ function renderCalibration(): HTMLElement {
     el("h2", { id: "cal-h", textContent: "Calibration" }),
     el("p", {
       textContent:
-        "Guided two-step calibration: press the device button first, tare with an empty platform, then place a known reference mass and confirm. Masses are labeled estimates, not certified measurements.",
+        "Guided two-step calibration: press the device button first, tare with an empty platform, then place a known 50–2200 g reference mass and capture it. Masses are labeled estimates, not certified measurements.",
     }),
   ]);
   const tare = el("button", { type: "button", textContent: "Start tare step" });
-  tare.addEventListener("click", () => void runCalibration("tare", {}));
+  const capture = el("button", {
+    type: "button",
+    textContent: "Capture tare",
+    disabled: "",
+  });
+  const cancel = el("button", {
+    type: "button",
+    textContent: "Cancel calibration step",
+    disabled: "",
+  });
+  const stepStatus = el("p", {
+    id: "calibration-step-status",
+    role: "status",
+    "aria-live": "polite",
+  });
   const massInput = el("input", {
     id: "reference-g",
     type: "number",
-    min: "10",
-    max: "2500",
+    min: "50",
+    max: "2200",
     step: "0.1",
     inputmode: "decimal",
   });
@@ -238,18 +254,46 @@ function renderCalibration(): HTMLElement {
     type: "button",
     textContent: "Start reference-mass step",
   });
+  const beginButtons = [tare, reference];
+  tare.addEventListener(
+    "click",
+    () =>
+      void runCalibration(
+        "tare",
+        {},
+        capture,
+        cancel,
+        stepStatus,
+        beginButtons,
+      ),
+  );
   reference.addEventListener("click", () => {
     const grams = Number(massInput.value);
-    if (!Number.isFinite(grams) || grams < 10 || grams > 2500) {
+    if (!Number.isFinite(grams) || grams < 50 || grams > 2200) {
       state = applyError(
         state,
-        "Enter a reference mass between 10 g and 2500 g",
+        "Enter a reference mass between 50 g and 2200 g",
       );
-      render();
+      stepStatus.textContent = errorText(state);
       return;
     }
-    void runCalibration("reference", { reference_g: grams });
+    void runCalibration(
+      "reference",
+      { reference_g: grams },
+      capture,
+      cancel,
+      stepStatus,
+      beginButtons,
+    );
   });
+  capture.addEventListener("click", () => {
+    if (!stagedCalibration) return;
+    void captureCalibration(capture, cancel, stepStatus, beginButtons);
+  });
+  cancel.addEventListener(
+    "click",
+    () => void cancelCalibration(capture, cancel, stepStatus, beginButtons),
+  );
   section.append(
     tare,
     el("fieldset", {}, [
@@ -261,6 +305,9 @@ function renderCalibration(): HTMLElement {
       massInput,
       reference,
     ]),
+    capture,
+    cancel,
+    stepStatus,
   );
   return section;
 }
@@ -268,15 +315,85 @@ function renderCalibration(): HTMLElement {
 async function runCalibration(
   step: "tare" | "reference",
   params: Record<string, unknown>,
+  capture: HTMLButtonElement,
+  cancel: HTMLButtonElement,
+  stepStatus: HTMLElement,
+  beginButtons: HTMLButtonElement[],
 ): Promise<void> {
   try {
     const result = await client.calibrationStep(step, params);
-    state = applyNotice(
-      state,
-      `${step} step armed${"token" in result ? " — confirm on the device" : ""}`,
-    );
+    if (!Number.isSafeInteger(result.token) || result.token < 0) {
+      throw new Error("Device returned an invalid calibration token");
+    }
+    stagedCalibration = { step, token: result.token };
+    capture.textContent =
+      step === "tare"
+        ? "Capture tare (empty platform)"
+        : "Capture reference mass";
+    capture.disabled = false;
+    cancel.disabled = false;
+    stepStatus.textContent =
+      step === "tare"
+        ? "Step armed. Remove the spool and wait for a stable empty-platform reading, then capture."
+        : "Step armed. Place the reference mass on the platform, wait for a stable reading, then capture.";
+    for (const button of beginButtons) button.disabled = true;
+    state = applyNotice(state, `${step} step armed; wait for a stable reading`);
   } catch (error) {
     state = applyError(state, describeClientError(error));
+    stepStatus.textContent = errorText(state);
+  }
+  render();
+}
+
+async function captureCalibration(
+  capture: HTMLButtonElement,
+  cancel: HTMLButtonElement,
+  stepStatus: HTMLElement,
+  beginButtons: HTMLButtonElement[],
+): Promise<void> {
+  const pending = stagedCalibration;
+  if (!pending) return;
+  capture.disabled = true;
+  cancel.disabled = true;
+  try {
+    await client.calibrationCapture(pending.token);
+    stagedCalibration = null;
+    capture.textContent = "Capture tare";
+    stepStatus.textContent =
+      pending.step === "tare"
+        ? "Tare captured. Place the reference mass and start the reference step."
+        : "Reference captured. Calibration completed.";
+    for (const button of beginButtons) button.disabled = false;
+    state = applyNotice(state, stepStatus.textContent);
+  } catch (error) {
+    capture.disabled = false;
+    cancel.disabled = false;
+    state = applyError(state, describeClientError(error));
+    stepStatus.textContent = errorText(state);
+  }
+  render();
+}
+
+async function cancelCalibration(
+  capture: HTMLButtonElement,
+  cancel: HTMLButtonElement,
+  stepStatus: HTMLElement,
+  beginButtons: HTMLButtonElement[],
+): Promise<void> {
+  capture.disabled = true;
+  cancel.disabled = true;
+  try {
+    await client.calibrationCancel();
+    stagedCalibration = null;
+    capture.textContent = "Capture tare";
+    for (const button of beginButtons) button.disabled = false;
+    stepStatus.textContent = "Calibration step cancelled.";
+    state = applyNotice(state, stepStatus.textContent);
+  } catch (error) {
+    capture.disabled = stagedCalibration === null;
+    cancel.disabled = stagedCalibration === null;
+    state = applyError(state, describeClientError(error));
+    stepStatus.textContent = errorText(state);
   }
   render();
 }
@@ -286,7 +403,7 @@ function renderSpool(): HTMLElement {
     el("h2", { id: "spool-h", textContent: "Spool details" }),
     el("p", {
       textContent:
-        "Net filament mass = gross platform mass minus the empty-spool mass you enter here. It is never inferred automatically.",
+        "Net filament mass = gross platform mass minus the empty-spool mass you enter here. It is never inferred automatically. Press the device button before saving to open a short-lived presence session.",
     }),
     el("label", { textContent: "Empty spool mass (g)", for: "empty-mass" }),
   ]);
@@ -302,10 +419,30 @@ function renderSpool(): HTMLElement {
     type: "button",
     textContent: "Save empty mass",
   });
-  button.addEventListener("click", () => {
+  button.addEventListener("click", async () => {
     const value = Number(input.value);
-    if (!Number.isFinite(value) || value < 0) {
-      state = applyError(state, "Enter a non-empty spool mass in grams");
+    if (
+      input.value.trim() === "" ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      value > 5000
+    ) {
+      state = applyError(
+        state,
+        "Enter an empty spool mass between 0 g and 5000 g",
+      );
+      render();
+      return;
+    }
+    button.disabled = true;
+    try {
+      await client.setEmptyMass(value);
+      if (Number(input.value) === value) input.value = "";
+      state = applyNotice(state, "Empty spool mass saved on the device");
+    } catch (error) {
+      state = applyError(state, describeClientError(error));
+    } finally {
+      button.disabled = false;
       render();
     }
   });

@@ -131,7 +131,7 @@ export class DeviceClient {
   calibrationStep(
     step: "tare" | "reference",
     params: Record<string, unknown> = {},
-  ): Promise<{ token?: number; state?: string }> {
+  ): Promise<{ token: number; state?: string }> {
     const op =
       step === "tare"
         ? "calibration_begin_tare"
@@ -140,6 +140,30 @@ export class DeviceClient {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: buildRequest(op, params),
+    });
+  }
+
+  calibrationCapture(token: number): Promise<unknown> {
+    return this.request("/api/v1/calibration/capture", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: buildRequest("calibration_capture", { token }),
+    });
+  }
+
+  calibrationCancel(): Promise<unknown> {
+    return this.request("/api/v1/calibration/cancel", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: buildRequest("calibration_cancel"),
+    });
+  }
+
+  setEmptyMass(grams: number): Promise<unknown> {
+    return this.request("/api/v1/spool", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: buildRequest("set_empty_mass", { empty_mass_g: grams }),
     });
   }
 
