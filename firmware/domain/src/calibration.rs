@@ -46,6 +46,8 @@ pub enum CalibrationError {
     NotValid,
     /// A step was requested while another step was pending.
     StepInProgress,
+    /// A reference step needs a freshly captured tare.
+    TareRequired,
     /// Confirmation token missing, wrong, or already consumed.
     ConfirmationRequired,
     /// Reference mass outside the allowed instrumented window.
@@ -68,6 +70,8 @@ pub struct Calibration {
     pub state: CalibrationState,
     /// Zero raw counts captured at tare.
     zero_counts: i64,
+    /// Candidate zero held separately until the reference succeeds.
+    staged_zero_counts: Option<i64>,
     /// Scale in grams per raw count derived from the reference step.
     grams_per_count: f64,
     /// Monotonic timestamp when calibration became valid.
@@ -83,6 +87,7 @@ impl Default for Calibration {
         Self {
             state: CalibrationState::Uncalibrated,
             zero_counts: 0,
+            staged_zero_counts: None,
             grams_per_count: 0.0,
             valid_at_ms: None,
             step: CalibrationStep::Idle,
@@ -113,6 +118,7 @@ impl Calibration {
         if self.step != CalibrationStep::Idle {
             return Err(CalibrationError::StepInProgress);
         }
+        self.staged_zero_counts = None;
         self.step = CalibrationStep::PendingTare;
         Ok(self.issue_token())
     }
@@ -128,6 +134,9 @@ impl Calibration {
         {
             return Err(CalibrationError::ReferenceOutOfRange);
         }
+        if self.staged_zero_counts.is_none() {
+            return Err(CalibrationError::TareRequired);
+        }
         self.step = CalibrationStep::PendingReference { reference_g };
         Ok(self.issue_token())
     }
@@ -136,7 +145,7 @@ impl Calibration {
     pub fn capture_tare(&mut self, stable_counts: i64, token: u64) -> Result<(), CalibrationError> {
         let expected = self.step == CalibrationStep::PendingTare;
         self.take_confirmation(token, expected)?;
-        self.zero_counts = stable_counts;
+        self.staged_zero_counts = Some(stable_counts);
         self.step = CalibrationStep::Idle;
         Ok(())
     }
@@ -155,7 +164,11 @@ impl Calibration {
             }
         };
         self.take_confirmation(token, true)?;
-        let span = stable_counts - self.zero_counts;
+        let Some(staged_zero) = self.staged_zero_counts.take() else {
+            self.step = CalibrationStep::Idle;
+            return Err(CalibrationError::TareRequired);
+        };
+        let span = i128::from(stable_counts) - i128::from(staged_zero);
         if span.abs() < 10 {
             // Reference produced no meaningful deflection; calibration is
             // unusable and must not stay Valid.
@@ -163,6 +176,7 @@ impl Calibration {
             self.step = CalibrationStep::Idle;
             return Err(CalibrationError::NoDeflection);
         }
+        self.zero_counts = staged_zero;
         self.grams_per_count = reference_g / span as f64;
         self.state = CalibrationState::Valid;
         self.valid_at_ms = Some(now_ms);
@@ -174,6 +188,7 @@ impl Calibration {
     pub fn cancel_step(&mut self) {
         self.step = CalibrationStep::Idle;
         self.pending_token = None;
+        self.staged_zero_counts = None;
     }
 
     /// Physical change of the load cell invalidates calibration.
@@ -187,7 +202,8 @@ impl Calibration {
     pub fn to_grams(&self, counts: i64, now_ms: u64) -> Result<f64, CalibrationError> {
         match self.effective_state(now_ms) {
             CalibrationState::Valid => {
-                Ok((counts - self.zero_counts) as f64 * self.grams_per_count)
+                Ok((i128::from(counts) - i128::from(self.zero_counts)) as f64
+                    * self.grams_per_count)
             }
             CalibrationState::Uncalibrated => Err(CalibrationError::NotCalibrated),
             _ => Err(CalibrationError::NotValid),
@@ -243,7 +259,13 @@ mod tests {
         );
         assert_eq!(cal.state, CalibrationState::Uncalibrated);
 
-        // Re-arm with the right flow.
+        // A failed confirmation discards the candidate tare.
+        assert_eq!(
+            cal.begin_reference(1_000.0),
+            Err(CalibrationError::TareRequired)
+        );
+        let token = cal.begin_tare().unwrap();
+        cal.capture_tare(1_000, token).unwrap();
         let token = cal.begin_reference(1_000.0).unwrap();
         cal.capture_reference(11_000, token, 200).unwrap();
         assert_eq!(cal.effective_state(200), CalibrationState::Valid);
@@ -283,7 +305,10 @@ mod tests {
             cal.begin_reference(f64::NAN),
             Err(CalibrationError::ReferenceOutOfRange)
         );
-        assert!(cal.begin_reference(100.0).is_ok());
+        assert_eq!(
+            cal.begin_reference(100.0),
+            Err(CalibrationError::TareRequired)
+        );
     }
 
     #[test]
@@ -296,7 +321,59 @@ mod tests {
             Err(CalibrationError::StepInProgress)
         );
         cal.cancel_step();
-        assert!(cal.begin_reference(100.0).is_ok());
+        assert_eq!(
+            cal.begin_reference(100.0),
+            Err(CalibrationError::TareRequired)
+        );
+    }
+
+    #[test]
+    fn pending_tare_preserves_committed_mapping_until_reference_succeeds() {
+        let mut cal = Calibration::new();
+        let token = cal.begin_tare().unwrap();
+        cal.capture_tare(1_000, token).unwrap();
+        let token = cal.begin_reference(1_000.0).unwrap();
+        cal.capture_reference(11_000, token, 100).unwrap();
+        assert_eq!(cal.to_grams(6_000, 100), Ok(500.0));
+
+        let token = cal.begin_tare().unwrap();
+        cal.capture_tare(2_000, token).unwrap();
+        assert_eq!(cal.to_grams(6_000, 100), Ok(500.0));
+        cal.cancel_step();
+        assert_eq!(cal.to_grams(6_000, 100), Ok(500.0));
+        assert_eq!(
+            cal.begin_reference(1_000.0),
+            Err(CalibrationError::TareRequired)
+        );
+
+        let token = cal.begin_tare().unwrap();
+        cal.capture_tare(2_000, token).unwrap();
+        let token = cal.begin_reference(1_000.0).unwrap();
+        cal.capture_reference(12_000, token, 200).unwrap();
+        assert_eq!(cal.to_grams(6_000, 200), Ok(400.0));
+    }
+
+    #[test]
+    fn replacement_and_invalid_confirmation_discard_staged_tare() {
+        let mut cal = Calibration::new();
+        let token = cal.begin_tare().unwrap();
+        cal.capture_tare(1_000, token).unwrap();
+        cal.invalidate();
+        assert_eq!(
+            cal.begin_reference(1_000.0),
+            Err(CalibrationError::TareRequired)
+        );
+        let token = cal.begin_tare().unwrap();
+        cal.capture_tare(2_000, token).unwrap();
+        let token = cal.begin_reference(1_000.0).unwrap();
+        assert_eq!(
+            cal.capture_reference(12_000, token + 1, 200),
+            Err(CalibrationError::ConfirmationRequired)
+        );
+        assert_eq!(
+            cal.begin_reference(1_000.0),
+            Err(CalibrationError::TareRequired)
+        );
     }
 
     #[test]
